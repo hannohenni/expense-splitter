@@ -1,0 +1,610 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<meta name="theme-color" content="#e11d48">
+<meta name="description" content="Split expenses from a receipt: scan or upload it, assign items to people or split equally, and see who owes what.">
+<title>SplitBill — Expense Splitter</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon.svg">
+<style>
+:root{
+  --accent:#e11d48; --accent-dark:#be123c; --accent-soft:#fff1f2;
+  --bg:#f8fafc; --surface:#ffffff; --text:#0f172a; --muted:#64748b;
+  --border:#e2e8f0; --radius:14px; --shadow:0 1px 3px rgba(15,23,42,.08),0 4px 14px rgba(15,23,42,.05);
+}
+*{box-sizing:border-box}
+html{-webkit-text-size-adjust:100%}
+body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;background:var(--bg);color:var(--text);line-height:1.5}
+header{background:linear-gradient(135deg,#e11d48,#f43f5e 55%,#fb7185);color:#fff;padding:22px 16px 26px;text-align:center}
+header h1{margin:0;font-size:1.7rem;letter-spacing:-.02em}
+header p{margin:6px 0 0;opacity:.92;font-size:.95rem}
+main{max-width:760px;margin:0 auto;padding:16px 14px 64px}
+.card{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);box-shadow:var(--shadow);padding:16px;margin-bottom:16px}
+.card h2{margin:0 0 4px;font-size:1.1rem}
+.card .hint{margin:0 0 12px;color:var(--muted);font-size:.88rem}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+button{font:inherit;cursor:pointer;border-radius:10px;border:1px solid var(--border);background:#fff;color:var(--text);padding:9px 14px;font-weight:600}
+button:hover{background:#f1f5f9}
+button.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+button.primary:hover{background:var(--accent-dark)}
+button.ghost{background:transparent}
+button.small{padding:6px 10px;font-size:.85rem}
+button:disabled{opacity:.5;cursor:not-allowed}
+input,select{font:inherit;padding:9px 11px;border:1px solid var(--border);border-radius:10px;background:#fff;color:var(--text);width:100%}
+input:focus,select:focus{outline:2px solid var(--accent);outline-offset:1px;border-color:var(--accent)}
+label{font-size:.85rem;font-weight:600;color:var(--muted)}
+/* Parties */
+.stepper{display:flex;align-items:center;gap:10px;margin-bottom:12px}
+.stepper button{width:40px;height:40px;font-size:1.25rem;padding:0}
+.stepper .count{font-size:1.25rem;font-weight:800;min-width:2ch;text-align:center}
+.party-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px}
+.party-field{display:flex;align-items:center;gap:8px}
+.dot{width:14px;height:14px;border-radius:50%;flex:none}
+.party-field input{flex:1;min-width:0}
+/* Dropzone */
+.dropzone{border:2px dashed #cbd5e1;border-radius:var(--radius);padding:26px 16px;text-align:center;color:var(--muted);cursor:pointer;transition:.15s;background:#fbfdff}
+.dropzone:hover,.dropzone.drag{border-color:var(--accent);background:var(--accent-soft);color:var(--text)}
+.dropzone .big{font-size:1.6rem;display:block;margin-bottom:4px}
+.preview{margin-top:12px;text-align:center}
+.preview img{max-width:100%;max-height:260px;border-radius:10px;border:1px solid var(--border)}
+.progress{height:10px;background:#e2e8f0;border-radius:99px;overflow:hidden;margin-top:10px;display:none}
+.progress > div{height:100%;background:var(--accent);width:0%;transition:width .2s}
+.status{font-size:.9rem;margin-top:8px;color:var(--muted);white-space:pre-line}
+.status.error{color:#b91c1c;font-weight:600}
+.summary-lines{margin-top:10px;font-size:.88rem;background:#f8fafc;border:1px solid var(--border);border-radius:10px;padding:10px 12px}
+.summary-lines b{display:block;margin-bottom:4px}
+/* Items */
+.item{border:1px solid var(--border);border-radius:12px;padding:12px;margin-bottom:10px;background:#fff}
+.item-top{display:flex;gap:8px;align-items:center}
+.item-top input[name="iname"]{flex:1;min-width:0}
+.item-top input[name="iprice"]{width:96px;flex:none;text-align:right}
+.icon-btn{flex:none;width:38px;height:38px;padding:0;font-size:1.1rem;line-height:1}
+.chips{display:flex;gap:6px;flex-wrap:wrap;margin-top:10px}
+.chip{border:1.5px solid var(--border);border-radius:99px;padding:5px 11px;font-size:.85rem;font-weight:600;background:#fff;color:var(--text)}
+.chip .dot{width:9px;height:9px;display:inline-block;margin-right:5px;vertical-align:baseline}
+.chip.active{border-color:var(--accent);background:var(--accent-soft);color:var(--accent-dark)}
+.empty{color:var(--muted);text-align:center;padding:18px 8px;font-size:.92rem}
+.manual-form{display:grid;grid-template-columns:1fr 110px auto;gap:8px}
+@media (max-width:520px){.manual-form{grid-template-columns:1fr 100px}.manual-form button{grid-column:1/-1}}
+/* Totals */
+.totals-list{display:flex;flex-direction:column;gap:10px;margin:12px 0}
+.total-row{display:flex;align-items:center;gap:10px}
+.total-row .name{flex:1;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.total-row .amount{font-weight:800;font-variant-numeric:tabular-nums}
+.bar{height:8px;background:#f1f5f9;border-radius:99px;overflow:hidden}
+.bar > div{height:100%;border-radius:99px}
+.grand{display:flex;justify-content:space-between;align-items:baseline;border-top:1px solid var(--border);padding-top:12px;margin-top:4px}
+.grand .label{color:var(--muted);font-weight:600}
+.grand .value{font-size:1.5rem;font-weight:800;font-variant-numeric:tabular-nums}
+.meta{color:var(--muted);font-size:.88rem}
+textarea{width:100%;font:inherit;padding:10px;border:1px solid var(--border);border-radius:10px;min-height:110px;resize:vertical}
+.toolbar{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
+footer{text-align:center;color:var(--muted);font-size:.82rem;padding:8px 16px 32px}
+.currency-wrap{display:flex;align-items:center;gap:8px}
+.currency-wrap select{width:auto}
+</style>
+</head>
+<body>
+<header>
+  <h1>🧾 SplitBill</h1>
+  <p>Scan a receipt, assign the items, see who owes what.</p>
+</header>
+
+<main>
+  <!-- Currency -->
+  <div class="card">
+    <div class="row" style="justify-content:space-between">
+      <div class="currency-wrap">
+        <label for="currency">Currency</label>
+        <select id="currency">
+          <option value="EUR" selected>EUR (€)</option>
+          <option value="USD">USD ($)</option>
+          <option value="GBP">GBP (£)</option>
+        </select>
+      </div>
+      <button id="resetBtn" class="ghost small" type="button">Reset everything</button>
+    </div>
+  </div>
+
+  <!-- Parties -->
+  <section class="card" aria-labelledby="parties-h">
+    <h2 id="parties-h">1 · Who's splitting?</h2>
+    <p class="hint">Set the number of parties, then give each a name.</p>
+    <div class="stepper">
+      <button id="partyMinus" type="button" aria-label="Fewer parties">−</button>
+      <span class="count" id="partyCount">2</span>
+      <button id="partyPlus" type="button" aria-label="More parties">+</button>
+      <span class="meta">parties (2–12)</span>
+    </div>
+    <div class="party-grid" id="partyGrid"></div>
+  </section>
+
+  <!-- Receipt -->
+  <section class="card" aria-labelledby="receipt-h">
+    <h2 id="receipt-h">2 · Add a receipt</h2>
+    <p class="hint">Drop an image or PDF here, or tap to choose a file. The text is read on your device — nothing is uploaded to a server.</p>
+    <div class="dropzone" id="dropzone" tabindex="0" role="button" aria-label="Upload receipt">
+      <span class="big">📄</span>
+      <strong>Drop a receipt image or PDF</strong><br>
+      <span style="font-size:.85rem">JPG, PNG, WebP or PDF · or click to browse</span>
+    </div>
+    <input type="file" id="fileInput" accept="image/jpeg,image/png,image/webp,application/pdf" hidden>
+    <div class="preview" id="preview"></div>
+    <div class="progress" id="progress"><div id="progressBar"></div></div>
+    <div class="status" id="status"></div>
+    <div class="summary-lines" id="summaryLines" hidden></div>
+    <div class="toolbar">
+      <button id="scanBtn" class="primary" type="button" disabled>Scan receipt</button>
+      <button id="sampleBtn" type="button">Try a sample receipt</button>
+    </div>
+  </section>
+
+  <!-- Items -->
+  <section class="card" aria-labelledby="items-h">
+    <h2 id="items-h">3 · Items</h2>
+    <p class="hint">Tap a name or price to edit it. Assign each item to one person, or split it equally among everyone.</p>
+    <div class="toolbar" style="margin:0 0 12px">
+      <button id="splitAllBtn" type="button" class="small">Split all equally</button>
+      <button id="clearItemsBtn" type="button" class="small ghost">Clear items</button>
+    </div>
+    <div id="itemList"></div>
+    <h3 style="font-size:.95rem;margin:16px 0 8px">Add an item manually</h3>
+    <form class="manual-form" id="manualForm">
+      <input id="manualName" type="text" placeholder="Item name, e.g. Pizza Margherita" required maxlength="80">
+      <input id="manualPrice" type="number" min="0" step="0.01" inputmode="decimal" placeholder="0.00" required>
+      <button type="submit" class="primary">Add</button>
+    </form>
+  </section>
+
+  <!-- Tip / tax -->
+  <section class="card" aria-labelledby="tip-h">
+    <h2 id="tip-h">4 · Tip / tax (optional)</h2>
+    <p class="hint">An extra amount (tip, tax or service charge) is added on top and shared out proportionally — whoever's items cost more pays more of it.</p>
+    <div class="row">
+      <label for="tipTax" style="flex:none">Extra amount</label>
+      <input id="tipTax" type="number" min="0" step="0.01" inputmode="decimal" value="0" style="max-width:140px">
+      <span class="meta" id="tipTaxNote">€0.00 extra</span>
+    </div>
+  </section>
+
+  <!-- Totals -->
+  <section class="card" aria-labelledby="totals-h">
+    <h2 id="totals-h">5 · Who owes what</h2>
+    <p class="hint meta" id="totalsMeta">No items yet.</p>
+    <div class="totals-list" id="totalsList"></div>
+    <div class="grand">
+      <span class="label">Grand total</span>
+      <span class="value" id="grandTotal">€0.00</span>
+    </div>
+    <h3 style="font-size:.95rem;margin:18px 0 8px">Share the split</h3>
+    <textarea id="shareText" readonly placeholder="The summary will appear here once there are items…"></textarea>
+    <div class="toolbar">
+      <button id="copyBtn" type="button" class="primary">Copy summary</button>
+      <button id="csvBtn" type="button">Download CSV</button>
+    </div>
+    <div class="status" id="shareStatus"></div>
+  </section>
+</main>
+
+<footer>
+  SplitBill runs entirely in your browser. Receipts are read on your device;<br>
+  OCR uses Tesseract.js / pdf.js loaded from a CDN, so scanning needs internet.
+</footer>
+
+<script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+<script>
+"use strict";
+/* ============ State & persistence ============ */
+const PALETTE = ["#e11d48","#2563eb","#059669","#d97706","#7c3aed","#0891b2","#db2777","#65a30d","#ea580c","#4f46e5","#0d9488","#b91c1c"];
+const DEFAULT_NAMES = ["Alex","Sam","Jordan","Casey","Robin","Taylor","Jamie","Morgan","Riley","Quinn","Avery","Drew"];
+const STORE_KEY = "splitbill-v1";
+const CURRENCIES = { EUR:{symbol:"€",locale:"de-DE"}, USD:{symbol:"$",locale:"en-US"}, GBP:{symbol:"£",locale:"en-GB"} };
+
+let state = load() || {
+  parties: [{name:"Alex",color:PALETTE[0]},{name:"Sam",color:PALETTE[1]}],
+  items: [],
+  tipTax: 0,
+  currency: "EUR"
+};
+
+function load(){
+  try{ const raw = localStorage.getItem(STORE_KEY); return raw ? JSON.parse(raw) : null; }
+  catch(e){ return null; }
+}
+function save(){
+  try{ localStorage.setItem(STORE_KEY, JSON.stringify(state)); }catch(e){ /* storage full/blocked — app still works in-memory */ }
+}
+function uid(){ return Date.now().toString(36) + Math.random().toString(36).slice(2,7); }
+
+/* ============ Helpers ============ */
+const $ = id => document.getElementById(id);
+function fmt(amount){
+  const c = CURRENCIES[state.currency] || CURRENCIES.EUR;
+  return new Intl.NumberFormat(c.locale,{style:"currency",currency:state.currency}).format(amount);
+}
+function parsePriceInput(v){
+  if(typeof v !== "string") v = String(v);
+  v = v.trim().replace(/[€$£\s]/g,"");
+  if(!v) return NaN;
+  // 1.234,56 or 1,234.56 -> last separator is the decimal one
+  if(v.includes(",") && v.includes(".")){
+    v = v.lastIndexOf(",") > v.lastIndexOf(".") ? v.replace(/\./g,"").replace(",",".") : v.replace(/,/g,"");
+  } else if(v.includes(",")){
+    v = v.replace(",",".");
+  }
+  const n = parseFloat(v);
+  return isFinite(n) ? n : NaN;
+}
+function escapeHtml(s){
+  return String(s).replace(/[&<>"']/g, ch => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[ch]));
+}
+
+/* ============ Parties ============ */
+function renderParties(){
+  $("partyCount").textContent = state.parties.length;
+  $("partyMinus").disabled = state.parties.length <= 2;
+  $("partyPlus").disabled = state.parties.length >= 12;
+  const grid = $("partyGrid");
+  grid.innerHTML = "";
+  state.parties.forEach((p,i)=>{
+    const wrap = document.createElement("div");
+    wrap.className = "party-field";
+    wrap.innerHTML = `<span class="dot" style="background:${p.color}"></span>
+      <input type="text" value="${escapeHtml(p.name)}" maxlength="24" aria-label="Name of party ${i+1}" data-party="${i}">`;
+    wrap.querySelector("input").addEventListener("input", e=>{
+      state.parties[i].name = e.target.value.trim() || DEFAULT_NAMES[i] || ("Person " + (i+1));
+      save(); renderTotals();
+    });
+    grid.appendChild(wrap);
+  });
+  renderItems(); // assignment chips depend on parties
+}
+function setPartyCount(n){
+  n = Math.max(2, Math.min(12, n));
+  while(state.parties.length < n){
+    const i = state.parties.length;
+    state.parties.push({name: DEFAULT_NAMES[i] || ("Person " + (i+1)), color: PALETTE[i % PALETTE.length]});
+  }
+  state.parties.length = n;
+  save(); renderParties(); renderTotals();
+}
+$("partyMinus").addEventListener("click", ()=>setPartyCount(state.parties.length-1));
+$("partyPlus").addEventListener("click", ()=>setPartyCount(state.parties.length+1));
+
+/* ============ Items ============ */
+function renderItems(){
+  const list = $("itemList");
+  list.innerHTML = "";
+  if(state.items.length === 0){
+    list.innerHTML = `<div class="empty">No items yet — scan a receipt, try the sample, or add one manually.</div>`;
+    return;
+  }
+  state.items.forEach(item=>{
+    const div = document.createElement("div");
+    div.className = "item";
+    const priceStr = item.price.toFixed(2);
+    div.innerHTML = `
+      <div class="item-top">
+        <input type="text" name="iname" value="${escapeHtml(item.name)}" maxlength="80" aria-label="Item name">
+        <input type="number" name="iprice" value="${priceStr}" min="0" step="0.01" inputmode="decimal" aria-label="Item price">
+        <button type="button" class="icon-btn" aria-label="Delete item" title="Delete item">✕</button>
+      </div>
+      <div class="chips"></div>`;
+    const [nameInput, priceInput, delBtn] = div.querySelectorAll("input,button");
+    nameInput.addEventListener("input", ()=>{ item.name = nameInput.value; save(); renderTotals(); });
+    priceInput.addEventListener("change", ()=>{
+      const v = parsePriceInput(priceInput.value);
+      if(isFinite(v) && v >= 0){ item.price = Math.round(v*100)/100; priceInput.value = item.price.toFixed(2); }
+      else { priceInput.value = item.price.toFixed(2); }
+      save(); renderTotals();
+    });
+    delBtn.addEventListener("click", ()=>{
+      state.items = state.items.filter(x=>x.id!==item.id);
+      save(); renderItems(); renderTotals();
+    });
+    const chips = div.querySelector(".chips");
+    const mkChip = (label, value, color)=>{
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "chip" + (item.assign === value ? " active" : "");
+      b.innerHTML = (color ? `<span class="dot" style="background:${color}"></span>` : "") + escapeHtml(label);
+      b.addEventListener("click", ()=>{ item.assign = value; save(); renderItems(); renderTotals(); });
+      return b;
+    };
+    chips.appendChild(mkChip("Split equally", "equal"));
+    state.parties.forEach((p,i)=> chips.appendChild(mkChip(p.name, i, p.color)));
+    list.appendChild(div);
+  });
+}
+$("manualForm").addEventListener("submit", e=>{
+  e.preventDefault();
+  const name = $("manualName").value.trim();
+  const price = parsePriceInput($("manualPrice").value);
+  if(!name || !isFinite(price) || price < 0) return;
+  state.items.push({id:uid(), name, price: Math.round(price*100)/100, assign:"equal"});
+  $("manualName").value = ""; $("manualPrice").value = "";
+  save(); renderItems(); renderTotals();
+  $("manualName").focus();
+});
+$("splitAllBtn").addEventListener("click", ()=>{
+  state.items.forEach(it=>it.assign="equal");
+  save(); renderItems(); renderTotals();
+});
+$("clearItemsBtn").addEventListener("click", ()=>{
+  if(!state.items.length) return;
+  if(confirm("Remove all items?")){ state.items = []; save(); renderItems(); renderTotals(); }
+});
+
+/* ============ Totals ============ */
+function computeTotals(){
+  const n = state.parties.length;
+  const sub = new Array(n).fill(0);
+  let itemsTotal = 0;
+  state.items.forEach(it=>{
+    itemsTotal += it.price;
+    if(it.assign === "equal"){
+      const share = it.price / n;
+      for(let i=0;i<n;i++) sub[i] += share;
+    } else if(typeof it.assign === "number" && it.assign >= 0 && it.assign < n){
+      sub[it.assign] += it.price;
+    }
+  });
+  const tip = state.tipTax || 0;
+  const totals = sub.map(s => s + (itemsTotal > 0 ? tip * (s / itemsTotal) : tip / n));
+  return {sub, totals, itemsTotal, grand: itemsTotal + tip, tip};
+}
+function renderTotals(){
+  const {sub, totals, itemsTotal, grand, tip} = computeTotals();
+  const max = Math.max(...totals, 0.01);
+  const list = $("totalsList");
+  list.innerHTML = "";
+  state.parties.forEach((p,i)=>{
+    const row = document.createElement("div");
+    row.innerHTML = `
+      <div class="total-row">
+        <span class="dot" style="background:${p.color}"></span>
+        <span class="name">${escapeHtml(p.name)}</span>
+        <span class="amount">${fmt(totals[i])}</span>
+      </div>
+      <div class="bar"><div style="width:${(totals[i]/max*100).toFixed(1)}%;background:${p.color}"></div></div>`;
+    list.appendChild(row);
+  });
+  $("grandTotal").textContent = fmt(grand);
+  $("totalsMeta").textContent = state.items.length
+    ? `${state.items.length} item${state.items.length===1?"":"s"} · items ${fmt(itemsTotal)}` +
+      (tip > 0 ? ` · + ${fmt(tip)} tip/tax shared proportionally` : "")
+    : "No items yet.";
+  $("tipTaxNote").textContent = fmt(tip) + " extra";
+  // Share text
+  const lines = ["SplitBill — receipt split"];
+  state.parties.forEach((p,i)=> lines.push(`${p.name}: ${fmt(totals[i])}`));
+  lines.push(`Total: ${fmt(grand)} (${state.items.length} item${state.items.length===1?"":"s"})`);
+  if(tip > 0) lines.push(`Includes ${fmt(tip)} tip/tax, shared proportionally.`);
+  $("shareText").value = state.items.length ? lines.join("\n") : "";
+}
+$("tipTax").addEventListener("input", ()=>{
+  const v = parsePriceInput($("tipTax").value);
+  state.tipTax = isFinite(v) && v >= 0 ? Math.round(v*100)/100 : 0;
+  save(); renderTotals();
+});
+$("currency").addEventListener("change", e=>{
+  state.currency = e.target.value; save(); renderTotals();
+});
+$("copyBtn").addEventListener("click", async ()=>{
+  const text = $("shareText").value;
+  if(!text){ $("shareStatus").textContent = "Nothing to copy yet — add some items first."; return; }
+  try{
+    await navigator.clipboard.writeText(text);
+    $("shareStatus").textContent = "Copied to clipboard ✓";
+  }catch(e){
+    $("shareText").select();
+    document.execCommand("copy");
+    $("shareStatus").textContent = "Copied to clipboard ✓";
+  }
+  setTimeout(()=>{ $("shareStatus").textContent = ""; }, 3000);
+});
+$("csvBtn").addEventListener("click", ()=>{
+  if(!state.items.length){ $("shareStatus").textContent = "Nothing to export yet — add some items first."; return; }
+  const {totals, grand} = computeTotals();
+  const q = s => `"${String(s).replace(/"/g,'""')}"`;
+  const rows = [["Item","Price","Assigned to"]];
+  state.items.forEach(it=>{
+    const who = it.assign === "equal" ? "Split equally" : (state.parties[it.assign]?.name || "—");
+    rows.push([q(it.name), it.price.toFixed(2), q(who)]);
+  });
+  rows.push([]);
+  state.parties.forEach((p,i)=> rows.push([q(p.name + " total"), totals[i].toFixed(2), ""]));
+  rows.push([q("Grand total"), grand.toFixed(2), ""]);
+  const blob = new Blob([rows.map(r=>r.join(",")).join("\n")], {type:"text/csv;charset=utf-8"});
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = "splitbill.csv";
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(()=>URL.revokeObjectURL(a.href), 1000);
+});
+$("resetBtn").addEventListener("click", ()=>{
+  if(!confirm("Reset everything — parties, items and settings?")) return;
+  localStorage.removeItem(STORE_KEY);
+  state = {parties:[{name:"Alex",color:PALETTE[0]},{name:"Sam",color:PALETTE[1]}],items:[],tipTax:0,currency:"EUR"};
+  $("currency").value = "EUR"; $("tipTax").value = "0";
+  setStatus(""); $("preview").innerHTML = ""; $("summaryLines").hidden = true; $("scanBtn").disabled = true;
+  currentFile = null;
+  renderParties(); renderTotals();
+});
+
+/* ============ Receipt parsing ============ */
+const SUMMARY_WORDS = ["total","subtotal","summe","zwischensumme","gesamt","tax","vat","mwst","ust","steuer","change","wechselgeld","rückgeld","cash","card","karte","bar","amount due","balance","to pay","zu zahlen","given","gegeben","trinkgeld","tip","service","bedienung","discount","rabatt","skonto","grand total","endbetrag","netto","brutto"];
+function isSummaryLine(lower){
+  return SUMMARY_WORDS.some(w => lower.includes(w));
+}
+function parseReceiptText(text){
+  const items = [], summary = [];
+  const priceRe = /^(.*?)[\s]*[€$£]?\s*(\d{1,3}(?:[.,]\d{3})*[.,]\d{2}|\d+[.,]\d{2}|\d+)\s*[€$£]?\s*$/;
+  text.split(/\r?\n/).forEach(raw=>{
+    const line = raw.trim();
+    if(!line) return;
+    const lower = line.toLowerCase();
+    const m = line.match(priceRe);
+    if(!m) return;
+    let name = m[1].replace(/[€$£]/g,"").replace(/[*•·\-–—\s]+$/,"").trim();
+    const price = parsePriceInput(m[2]);
+    if(!isFinite(price) || price <= 0) return;
+    if(isSummaryLine(lower)){ summary.push({name: name || line, price}); return; }
+    if(name.length < 2) return;
+    // Drop leading quantity like "2x " or "2 x" but keep the name
+    name = name.replace(/^\d+\s*[x×]\s*/i,"").trim();
+    if(name.length < 2) return;
+    items.push({id:uid(), name, price: Math.round(price*100)/100, assign:"equal"});
+  });
+  return {items, summary};
+}
+function showSummaryLines(summary){
+  const box = $("summaryLines");
+  if(!summary.length){ box.hidden = true; box.innerHTML = ""; return; }
+  box.hidden = false;
+  box.innerHTML = "<b>Receipt totals found (not added as items):</b>" +
+    summary.map(s=>`${escapeHtml(s.name)} — ${fmt(s.price)}`).join("<br>");
+}
+
+/* ============ File handling & OCR ============ */
+let currentFile = null;
+const dropzone = $("dropzone"), fileInput = $("fileInput");
+dropzone.addEventListener("click", ()=>fileInput.click());
+dropzone.addEventListener("keydown", e=>{ if(e.key==="Enter"||e.key===" "){ e.preventDefault(); fileInput.click(); }});
+["dragover","dragenter"].forEach(ev=>dropzone.addEventListener(ev, e=>{ e.preventDefault(); dropzone.classList.add("drag"); }));
+["dragleave","drop"].forEach(ev=>dropzone.addEventListener(ev, e=>{ e.preventDefault(); dropzone.classList.remove("drag"); }));
+dropzone.addEventListener("drop", e=>{ const f = e.dataTransfer.files && e.dataTransfer.files[0]; if(f) handleFile(f); });
+fileInput.addEventListener("change", ()=>{ if(fileInput.files[0]) handleFile(fileInput.files[0]); });
+
+function setStatus(msg, isError){
+  const el = $("status");
+  el.textContent = msg;
+  el.classList.toggle("error", !!isError);
+}
+function setProgress(pct){
+  const bar = $("progress"), fill = $("progressBar");
+  if(pct == null){ bar.style.display = "none"; fill.style.width = "0%"; return; }
+  bar.style.display = "block";
+  fill.style.width = Math.max(0, Math.min(100, pct)) + "%";
+}
+function handleFile(file){
+  const okImage = /^image\/(jpeg|png|webp)$/.test(file.type);
+  const okPdf = file.type === "application/pdf" || /\.pdf$/i.test(file.name);
+  if(!okImage && !okPdf){
+    setStatus("That file type isn't supported. Please use a JPG, PNG, WebP image or a PDF.", true);
+    return;
+  }
+  currentFile = file;
+  $("scanBtn").disabled = false;
+  setStatus(`Selected: ${file.name} (${(file.size/1024).toFixed(0)} KB). Tap “Scan receipt” to read it.`);
+  setProgress(null);
+  $("summaryLines").hidden = true;
+  const prev = $("preview");
+  prev.innerHTML = "";
+  if(okImage){
+    const img = document.createElement("img");
+    img.alt = "Receipt preview";
+    img.src = URL.createObjectURL(file);
+    prev.appendChild(img);
+  } else {
+    prev.innerHTML = `<div class="meta">📄 ${escapeHtml(file.name)} — PDF preview not shown, text will be extracted on scan.</div>`;
+  }
+}
+$("scanBtn").addEventListener("click", async ()=>{
+  if(!currentFile) return;
+  const btn = $("scanBtn");
+  btn.disabled = true;
+  setProgress(2);
+  try{
+    let text = "";
+    if(currentFile.type === "application/pdf" || /\.pdf$/i.test(currentFile.name)){
+      text = await extractPdfText(currentFile);
+    } else {
+      text = await ocrImage(currentFile);
+    }
+    setProgress(100);
+    const {items, summary} = parseReceiptText(text);
+    showSummaryLines(summary);
+    if(!items.length){
+      setStatus("No priced items were found in this receipt. The text may be too faint or unusual — try a clearer photo, or add items manually below.", true);
+    } else {
+      state.items.push(...items);
+      save(); renderItems(); renderTotals();
+      setStatus(`Found ${items.length} item${items.length===1?"":"s"}. Check the names and prices below — OCR can misread, so correct anything wrong before splitting.`);
+    }
+  }catch(err){
+    console.error(err);
+    setStatus("Sorry, the receipt couldn't be read: " + (err && err.message ? err.message : "unknown error") + ". Please try a clearer image, or add the items manually.", true);
+  }finally{
+    setProgress(null);
+    btn.disabled = !currentFile;
+  }
+});
+async function ocrImage(file){
+  if(typeof Tesseract === "undefined") throw new Error("OCR library (Tesseract.js) failed to load — check your internet connection and reload.");
+  setStatus("Reading the receipt image… this can take a few seconds.");
+  const worker = await Tesseract.createWorker("eng", 1, {
+    logger: m=>{
+      if(m.status === "recognizing text" && typeof m.progress === "number"){
+        setProgress(5 + m.progress*90);
+        setStatus(`Reading the receipt image… ${Math.round(m.progress*100)}%`);
+      }
+    }
+  });
+  try{
+    const {data} = await worker.recognize(file);
+    return data.text || "";
+  } finally {
+    await worker.terminate();
+  }
+}
+async function extractPdfText(file){
+  if(typeof pdfjsLib === "undefined") throw new Error("PDF library (pdf.js) failed to load — check your internet connection and reload.");
+  pdfjsLib.GlobalWorkerOptions.workerSrc = "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
+  setStatus("Reading the PDF…");
+  const buf = await file.arrayBuffer();
+  const pdf = await pdfjsLib.getDocument({data: buf}).promise;
+  let out = "";
+  for(let p=1; p<=pdf.numPages; p++){
+    setProgress(5 + (p/pdf.numPages)*90);
+    setStatus(`Reading the PDF… page ${p} of ${pdf.numPages}`);
+    const page = await pdf.getPage(p);
+    const content = await page.getTextContent();
+    out += content.items.map(it=>it.str).join("\n") + "\n";
+  }
+  return out;
+}
+
+/* ============ Sample receipt ============ */
+$("sampleBtn").addEventListener("click", ()=>{
+  const demo = [
+    {name:"Pizza Margherita", price:11.50},
+    {name:"Pasta Arrabbiata", price:13.90},
+    {name:"Caesar Salad", price:9.80},
+    {name:"Bottle of water 1L", price:3.20},
+    {name:"Glass of red wine", price:6.50},
+    {name:"Tiramisu", price:7.00}
+  ];
+  state.items.push(...demo.map(d=>({id:uid(), name:d.name, price:d.price, assign:"equal"})));
+  save(); renderItems(); renderTotals();
+  setStatus("Sample receipt loaded — 6 items. Assign them to people or leave them split equally.");
+  document.querySelector("#items-h").scrollIntoView({behavior:"smooth", block:"start"});
+});
+
+/* ============ Init ============ */
+$("currency").value = state.currency || "EUR";
+$("tipTax").value = (state.tipTax || 0).toFixed(2);
+renderParties();
+renderTotals();
+if("serviceWorker" in navigator){
+  window.addEventListener("load", ()=>{
+    navigator.serviceWorker.register("sw.js").catch(err=>console.warn("Service worker registration failed:", err));
+  });
+}
+</script>
+</body>
+</html>

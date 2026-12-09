@@ -1,0 +1,1 @@
+{"background_color":"#f8fafc","description":"Scan a receipt, assign items to people or split them equally, and see who owes what.","display":"standalone","icons":[{"purpose":"any","sizes":"any","src":"icon.svg","type":"image/svg+xml"}],"name":"SplitBill — Expense Splitter","scope":"./","short_name":"SplitBill","start_url":"./index.html","theme_color":"#e11d48"}
