@@ -3,7 +3,9 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
-<meta name="theme-color" content="#e11d48">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" media="(prefers-color-scheme: light)" content="#e11d48">
+<meta name="theme-color" media="(prefers-color-scheme: dark)" content="#0f172a">
 <meta name="description" content="Split expenses from a receipt: scan or upload it, assign items to people or split equally, and see who owes what.">
 <title>SplitBill — Expense Splitter</title>
 <link rel="manifest" href="manifest.webmanifest">
@@ -85,6 +87,27 @@ textarea{width:100%;font:inherit;padding:10px;border:1px solid var(--border);bor
 footer{text-align:center;color:var(--muted);font-size:.82rem;padding:8px 16px 32px}
 .currency-wrap{display:flex;align-items:center;gap:8px}
 .currency-wrap select{width:auto}
+/* Automatic dark mode: follows the device / OS setting, no toggle needed. */
+@media (prefers-color-scheme: dark){
+  :root{
+    color-scheme:dark;
+    --accent:#f43f5e; --accent-dark:#fda4af; --accent-soft:rgba(244,63,94,.18);
+    --bg:#0f172a; --surface:#1e293b; --text:#f1f5f9; --muted:#94a3b8;
+    --border:#334155; --shadow:0 1px 3px rgba(0,0,0,.4),0 4px 14px rgba(0,0,0,.3);
+  }
+  button{background:var(--surface)}
+  button:hover{background:#273449}
+  input,select,textarea{background:#0f172a}
+  .dropzone{border-color:#475569;background:#16213a}
+  .dropzone:hover,.dropzone.drag{background:var(--accent-soft)}
+  .progress{background:#334155}
+  .summary-lines{background:#16213a}
+  .item{background:var(--surface)}
+  .chip{background:var(--surface)}
+  .bar{background:#334155}
+  .status.error{color:#fca5a5}
+  header{background:linear-gradient(135deg,#9f1239,#e11d48 55%,#f43f5e)}
+}
 </style>
 </head>
 <body>

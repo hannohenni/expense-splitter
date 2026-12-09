@@ -1,5 +1,5 @@
 /* SplitBill service worker — cache-first for the app shell, so the app works offline. */
-const CACHE = "splitbill-v1";
+const CACHE = "splitbill-v2";
 const ASSETS = ["./", "./index.html", "./manifest.webmanifest", "./icon.svg"];
 
 self.addEventListener("install", (event) => {
