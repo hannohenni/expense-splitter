@@ -465,20 +465,28 @@ $("resetBtn").addEventListener("click", ()=>{
 });
 
 /* ============ Receipt parsing ============ */
-/* Receipt parsing, tuned for German supermarket receipts (Lidl/Aldi/Rewe/Edeka)
-   as well as plain restaurant bills. Lessons from a real Lidl receipt:
-   - Items end with a VAT class letter: "Vegane Pizza Marghe. 1,79 A" — the
-     price is NOT at the end of the line.
-   - Discounts are separate negative lines ("Preisvorteil -0,50",
-     "Lidl Plus Rabatt -0,12") belonging to the item above them.
-   - Quantity/deposit details sit inside the name ("Fusilli 0,69 x 2 1,38 A",
-     "Pfand 0,25 M 0,25 B").
-   - Everything after "Zu zahlen" is footer (VAT table, TSE/card numbers,
-     points, coupons) and must never become an item. Bare integers without
-     cents are IDs/dates/phone numbers, never prices. */
-const SUMMARY_WORDS = ["subtotal","zwischensumme","mwst","steuer","wechselgeld","rückgeld","amount due","balance","to pay","given","gegeben","trinkgeld","bedienung","skonto","netto","brutto","kreditkarte","girocard","zahlung","bezahlt","kundenbeleg","beleg-nr","transaktionsnummer","seriennr","signatur","ust-id","autorisierung","vu-nummer","kartennr","emv-daten","servicenummer","gespart","punkte","coupon","betrag"];
-const TOTAL_WORDS = ["zu zahlen","gesamtbetrag","endbetrag","rechnungsbetrag","grand total","amount due"];
-const DISCOUNT_WORDS = ["preisvorteil","rabatt","discount","ersparnis","coupon-rabatt","lidl plus","aktion"];
+/* Receipt parsing, tuned for German supermarket/drugstore receipts
+   (Lidl, REWE, dm, Rossmann) as well as plain restaurant bills.
+   Lessons from real receipts:
+   - Items end with a VAT marker: "1,79 A", "0,75 2" (dm), "€2,69*B"
+     (Rossmann), "0,16 A *" (REWE Pfand) — price is NOT at the end.
+   - Discounts are separate lines, sometimes negative ("Preisvorteil -0,50",
+     "Coupon 20% Pampers -7,60"), sometimes positive ("COUPONAKTION €1,84").
+     They belong to the item above, to items named in the coupon, or to the
+     whole basket after a subtotal — see applyDiscount().
+   - A named negative line is its own item, not a discount: REWE
+     "LEERGUT EINWEG -0,50 A *" stays a negative deposit-return item.
+   - Detail lines under an item must be skipped: "2 Stk x 1,19",
+     "Handeingabe E-Bon 0,550 kg".
+   - Rossmann prefixes items with an EAN + article number to strip.
+   - "SUMME" is not always final (dm: SUMME, then a partner coupon, then
+     "Zu zahlender Betrag"), so discount lines after a total still count,
+     while payment/footer lines (VAT table, TSE/card numbers, points)
+     never become items. Bare integers without cents are IDs, not prices. */
+const SUMMARY_WORDS = ["subtotal","zwischensumme","mwst","steuer","wechselgeld","rückgeld","amount due","balance","to pay","given","gegeben","trinkgeld","bedienung","skonto","netto","brutto","kreditkarte","girocard","zahlung","bezahlt","kundenbeleg","beleg-nr","transaktionsnummer","seriennr","signatur","ust-id","autorisierung","vu-nummer","kartennr","emv-daten","servicenummer","gespart","punkte","betrag","visa","mastercard","payback"];
+const TOTAL_WORDS = ["zu zahlen","zu zahlender","zu zahlende","zahlbetrag","gesamtbetrag","endbetrag","rechnungsbetrag","grand total","amount due"];
+const DISCOUNT_WORDS = ["preisvorteil","rabatt","coupon","discount","ersparnis"];
+const DISCOUNT_STOPWORDS = new Set(["coupon","couponaktion","rabatt","preisvorteil","ersparnis","discount","lidl","plus","partner","aktion","auf","für","eur","prozent","dm","rossmann","rewe","deine","heute","insgesamt"]);
 function hasWord(lower, words){
   return words.some(w => w.length <= 4
     ? new RegExp("(^|[^a-zäöüß])" + w + "([^a-zäöüß]|$)").test(lower)
@@ -489,6 +497,12 @@ function isSummaryLine(lower){
 }
 function cleanItemName(name){
   name = name.replace(/[€$£]/g,"").replace(/\s+/g," ").trim();
+  // Rossmann: "4068134229823 ENERBIO ..." / "5702017399676 71780 KAIS ..."
+  name = name.replace(/^\d{8,14}\s+/,"");
+  name = name.replace(/^\d{4,6}\s+(?=[A-Za-zÄÖÜäöüß])/,"");
+  // "2x 18,95 Pampers ..." (dm) -> "Pampers ..."; "2x Pizza" -> "Pizza"
+  name = name.replace(/^\d+\s*[x×]\s*\d+[.,]\d{2}\s+/i,"");
+  name = name.replace(/^\d+\s*[x×]\s*/i,"");
   // "Fusilli 0,69 x 2" -> "Fusilli"; "Fusilli 2 x 0,69" -> "Fusilli"
   name = name.replace(/\s+\d+[.,]\d{2}\s*[x×]\s*\d+\s*$/i,"");
   name = name.replace(/\s+\d+\s*[x×]\s*\d+[.,]\d{2}\s*$/i,"");
@@ -496,56 +510,106 @@ function cleanItemName(name){
   name = name.replace(/\s+\d+[.,]\d{2}\s*[A-Za-z]\s*$/,"");
   // Trailing unit price left over: "Something 0,69" -> "Something"
   name = name.replace(/\s+\d+[.,]\d{2}\s*$/,"");
-  // Leading quantity: "2x Pizza" -> "Pizza"
-  name = name.replace(/^\d+\s*[x×]\s*/i,"");
-  return name.replace(/[*•·\-–—\s]+$/,"").trim();
+  return name.replace(/[*•·\-–—:\s]+$/,"").trim();
+}
+function distributeDiscount(targets, amount){
+  const positive = targets.filter(it => it.price > 0);
+  const base = positive.reduce((s,it)=>s+it.price,0);
+  if(!positive.length || base <= 0) return false;
+  let remaining = Math.round(amount*100);
+  positive.forEach((it,i)=>{
+    const share = i === positive.length-1
+      ? remaining
+      : Math.round(amount*100 * it.price / base);
+    remaining -= share;
+    it.price = Math.round((it.price*100 - share))/100;
+  });
+  return true;
+}
+function applyDiscount(items, name, amount, seenSubtotal){
+  // Keywords in the coupon name point at the discounted items:
+  // "Coupon 20% Pampers" -> the Pampers item; "Coupon 25% babylove" ->
+  // all babylove items, shared proportionally.
+  const keywords = name.toLowerCase().split(/[^a-zäöüß]+/)
+    .filter(w => w.length >= 3 && !DISCOUNT_STOPWORDS.has(w));
+  const matched = keywords.length
+    ? items.filter(it => keywords.some(k => it.name.toLowerCase().includes(k)))
+    : [];
+  if(matched.length && distributeDiscount(matched, amount)) return true;
+  // Basket discount after a subtotal (Rossmann COUPONAKTION): share it
+  // across everything. Otherwise it belongs to the item above (Lidl).
+  if(seenSubtotal && items.length && distributeDiscount(items, amount)) return true;
+  if(items.length){
+    const prev = items[items.length-1];
+    prev.price = Math.round((prev.price - amount)*100)/100;
+    return true;
+  }
+  return false;
 }
 function parseReceiptText(text){
   const items = [], summary = [];
-  let discounts = 0, discountTotal = 0, pastTotal = false;
+  let discounts = 0, discountTotal = 0, pastTotal = false, pastPayment = false, seenSubtotal = false;
   // Price must have cents (1,79 / 12.99 / 1.234,56). Optional minus sign,
-  // currency before/after, and a trailing VAT class letter ("A"/"B") or "*".
-  const priceRe = /^(.*?)\s*(-|–|—)?\s*[€$£]?\s*(\d{1,3}(?:[.,]\d{3})*[.,]\d{2}|\d+[.,]\d{2})\s*(?:[€$£]|EUR)?\s*[A-Za-z*]?\s*$/i;
+  // currency before/after, and a trailing VAT marker: "A", "2", "*B", "A *".
+  const priceRe = /^(.*?)\s*(-|–|—)?\s*[€$£]?\s*(\d{1,3}(?:[.,]\d{3})*[.,]\d{2}|\d+[.,]\d{2})\s*(?:[€$£]|EUR)?(?:\s*[A-Za-z*]|\s+[0-9]){0,2}\s*$/i;
   text.split(/\r?\n/).forEach(raw=>{
-    const line = raw.trim();
+    // Rossmann/anybill PDFs use U+FE0F as the space between words.
+    const line = raw.replace(/[\u200B-\u200D\uFEFF\uFE0F\u00AD\u00A0]/g," ").trim();
     if(!line || /^[-=_\s]{3,}$/.test(line)) return;
+    // Detail lines under an item: quantity or weight, never items themselves.
+    if(/^\d+\s*(stk\.?|stück|stueck)?\s*[x×]\s*[\d.,]+\s*$/i.test(line)) return;
+    if(/\d[.,]\d+\s*kg\s*$/i.test(line)) return;
     const lower = line.toLowerCase();
     const m = line.match(priceRe);
     if(!m) return;
     let name = cleanItemName(m[1]);
     const price = parsePriceInput(m[3]);
     if(!isFinite(price) || price <= 0 || price > 10000) return;
-    const isDiscount = !!m[2] || hasWord(lower, DISCOUNT_WORDS);
+    const isDiscount = hasWord(lower, DISCOUNT_WORDS);
     const isTotal = hasWord(lower, TOTAL_WORDS) ||
       (/(^|[^a-zäöüß])(total|summe)([^a-zäöüß]|$)/.test(lower) &&
        !lower.includes("subtotal") && !lower.includes("zwischensumme"));
+    if(isDiscount && items.length && !pastPayment){
+      // Also after a SUMME (dm partner coupon): still a real saving.
+      discounts++; discountTotal += price;
+      if(!applyDiscount(items, name, price, seenSubtotal || pastTotal)){
+        items.push({id:uid(), name: name || "Discount", price: -Math.round(price*100)/100, assign:"equal"});
+      }
+      return;
+    }
     if(pastTotal){
       // Footer after the total: keep payment/total lines for reference only.
+      // Once payment/final-total lines appear, later "coupon" lines are
+      // bonus information (REWE), not savings to subtract again.
+      if(hasWord(lower, TOTAL_WORDS) ||
+         /(visa|mastercard|kreditkarte|girocard|zahlung|bezahlung|geg\.|betrag)/.test(lower)){
+        pastPayment = true;
+      }
       if(isTotal || isSummaryLine(lower)) summary.push({name: name || line, price});
       return;
     }
     if(isTotal){
       summary.push({name: name || line, price});
-      pastTotal = true;
+      pastTotal = true; seenSubtotal = true;
       return;
     }
     if(isDiscount){
-      // Fold the discount into the item above it, so whoever that item is
-      // assigned to also gets the saving. Without a previous item, keep it
-      // as a negative line.
       discounts++; discountTotal += price;
-      if(items.length){
-        const prev = items[items.length-1];
-        prev.price = Math.round((prev.price - price)*100)/100;
-      } else {
-        items.push({id:uid(), name: name || "Discount", price: -Math.round(price*100)/100, assign:"equal"});
-      }
+      items.push({id:uid(), name: name || "Discount", price: -Math.round(price*100)/100, assign:"equal"});
       return;
     }
-    if(isSummaryLine(lower)){ summary.push({name: name || line, price}); return; }
+    if(isSummaryLine(lower)){
+      if(lower.includes("zwischensumme") || lower.includes("subtotal")) seenSubtotal = true;
+      summary.push({name: name || line, price});
+      return;
+    }
+    // VAT table row that slipped in before the total, e.g. "A 7 % 0,90 12,86"
+    if(name.includes("%") && /\d+[.,]\d{2}/.test(name)) return;
     if(name.length < 2 || !/[a-zäöüß]/i.test(name)) return;
     if(/\d{6,}/.test(name)) return; // ID / card / phone numbers, not items
-    items.push({id:uid(), name, price: Math.round(price*100)/100, assign:"equal"});
+    // A named negative line (LEERGUT, deposit return) is its own item.
+    const signed = m[2] ? -price : price;
+    items.push({id:uid(), name, price: Math.round(signed*100)/100, assign:"equal"});
   });
   return {items, summary, discounts, discountTotal: Math.round(discountTotal*100)/100};
 }
@@ -651,6 +715,37 @@ async function ocrImage(file){
     await worker.terminate();
   }
 }
+function pdfItemsToLines(items){
+  // pdf.js returns text fragments, not lines: a name and its price are often
+  // separate fragments on the same visual line. Group fragments by their
+  // y position (PDF origin is bottom-left, so higher y = higher on page),
+  // then join each line left to right.
+  const frags = items
+    .filter(it => it && typeof it.str === "string" && it.str.trim() !== "")
+    .map(it => ({
+      str: it.str,
+      x: it.transform ? it.transform[4] : 0,
+      y: it.transform ? it.transform[5] : 0
+    }))
+    .sort((a,b) => (b.y - a.y) || (a.x - b.x));
+  const lines = [];
+  let current = null;
+  frags.forEach(f => {
+    if(!current || Math.abs(f.y - current.y) > 2.5){
+      current = {y: f.y, parts: [f]};
+      lines.push(current);
+    } else {
+      current.parts.push(f);
+    }
+  });
+  return lines.map(line => line.parts
+    .sort((a,b) => a.x - b.x)
+    .map(p => p.str.trim())
+    .join(" ")
+    .replace(/\s+/g," ")
+    .trim()
+  ).join("\n");
+}
 async function extractPdfText(file){
   if(typeof pdfjsLib === "undefined") throw new Error("PDF library (pdf.js) failed to load — check your internet connection and reload.");
   pdfjsLib.GlobalWorkerOptions.workerSrc = "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
@@ -663,7 +758,7 @@ async function extractPdfText(file){
     setStatus(`Reading the PDF… page ${p} of ${pdf.numPages}`);
     const page = await pdf.getPage(p);
     const content = await page.getTextContent();
-    out += content.items.map(it=>it.str).join("\n") + "\n";
+    out += pdfItemsToLines(content.items) + "\n";
   }
   return out;
 }

@@ -7,7 +7,7 @@ Scan a receipt, assign the items, see who owes what. A single-page Progressive W
 - **Parties:** 2–12 people, stepper + editable names, each with a distinct colour.
 - **Receipt upload:** drag-and-drop or file picker, images (JPG / PNG / WebP) and PDF, with an image preview.
 - **Receipt scanning:** on-device OCR with [Tesseract.js](https://tesseract.projectnaptha.com/) for images and [pdf.js](https://mozilla.github.io/pdf.js/) for PDFs, with progress and friendly error messages.
-- **Parsing:** lines with a trailing price (`12.99`, `12,99`, `€12.99`, `12.99€`, `$12.99`) become items. Lines mentioning total / subtotal / tax / VAT / change / cash / card etc. are shown separately as receipt totals and are *not* added as items. Every parsed item is editable and deletable.
+- **Parsing:** tuned for German supermarket/drugstore receipts (Lidl, REWE, dm, Rossmann) and restaurant bills. VAT markers after prices (`1,79 A`, `0,75 2`, `€2,69*B`, `0,16 A *`), EAN/article-number prefixes, quantity and weight detail lines, and deposit returns are handled. Discount/coupon lines are subtracted from the item above, from items named in the coupon, or shared across the basket after a subtotal. Totals and everything after payment (VAT table, TSE/card numbers, points) are shown separately or ignored, never added as items. PDF text fragments are regrouped into visual lines before parsing. Every parsed item is editable and deletable.
 - **Manual items:** add name + price by hand.
 - **Assignment:** each item goes to one party (chips) or is split equally among all parties. "Split all equally" bulk action included.
 - **Tip / tax:** an optional extra amount, distributed proportionally to each party's subtotal.
