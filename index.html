@@ -223,16 +223,21 @@ footer{text-align:center;color:var(--muted);font-size:.82rem;padding:8px 16px 32
 "use strict";
 /* ============ State & persistence ============ */
 const PALETTE = ["#e11d48","#2563eb","#059669","#d97706","#7c3aed","#0891b2","#db2777","#65a30d","#ea580c","#4f46e5","#0d9488","#b91c1c"];
-const DEFAULT_NAMES = ["Alex","Sam","Jordan","Casey","Robin","Taylor","Jamie","Morgan","Riley","Quinn","Avery","Drew"];
+const DEFAULT_NAMES = ["Dario","Sam","Jordan","Casey","Robin","Taylor","Jamie","Morgan","Riley","Quinn","Avery","Drew"];
 const STORE_KEY = "splitbill-v1";
 const CURRENCIES = { EUR:{symbol:"€",locale:"de-DE"}, USD:{symbol:"$",locale:"en-US"}, GBP:{symbol:"£",locale:"en-GB"} };
 
 let state = load() || {
-  parties: [{name:"Alex",color:PALETTE[0]},{name:"Sam",color:PALETTE[1]}],
+  parties: [{name:"Dario",color:PALETTE[0]},{name:"Sam",color:PALETTE[1]}],
   items: [],
   tipTax: 0,
   currency: "EUR"
 };
+// One-time migration: the old untouched defaults were Alex + Sam.
+if(state.parties && state.parties.length === 2 &&
+   state.parties[0].name === "Alex" && state.parties[1].name === "Sam"){
+  state.parties[0].name = "Dario";
+}
 
 function load(){
   try{ const raw = localStorage.getItem(STORE_KEY); return raw ? JSON.parse(raw) : null; }
@@ -452,7 +457,7 @@ $("csvBtn").addEventListener("click", ()=>{
 $("resetBtn").addEventListener("click", ()=>{
   if(!confirm("Reset everything — parties, items and settings?")) return;
   localStorage.removeItem(STORE_KEY);
-  state = {parties:[{name:"Alex",color:PALETTE[0]},{name:"Sam",color:PALETTE[1]}],items:[],tipTax:0,currency:"EUR"};
+  state = {parties:[{name:"Dario",color:PALETTE[0]},{name:"Sam",color:PALETTE[1]}],items:[],tipTax:0,currency:"EUR"};
   $("currency").value = "EUR"; $("tipTax").value = "0";
   setStatus(""); $("preview").innerHTML = ""; $("summaryLines").hidden = true; $("scanBtn").disabled = true;
   currentFile = null;
