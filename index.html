@@ -460,30 +460,89 @@ $("resetBtn").addEventListener("click", ()=>{
 });
 
 /* ============ Receipt parsing ============ */
-const SUMMARY_WORDS = ["total","subtotal","summe","zwischensumme","gesamt","tax","vat","mwst","ust","steuer","change","wechselgeld","rückgeld","cash","card","karte","bar","amount due","balance","to pay","zu zahlen","given","gegeben","trinkgeld","tip","service","bedienung","discount","rabatt","skonto","grand total","endbetrag","netto","brutto"];
+/* Receipt parsing, tuned for German supermarket receipts (Lidl/Aldi/Rewe/Edeka)
+   as well as plain restaurant bills. Lessons from a real Lidl receipt:
+   - Items end with a VAT class letter: "Vegane Pizza Marghe. 1,79 A" — the
+     price is NOT at the end of the line.
+   - Discounts are separate negative lines ("Preisvorteil -0,50",
+     "Lidl Plus Rabatt -0,12") belonging to the item above them.
+   - Quantity/deposit details sit inside the name ("Fusilli 0,69 x 2 1,38 A",
+     "Pfand 0,25 M 0,25 B").
+   - Everything after "Zu zahlen" is footer (VAT table, TSE/card numbers,
+     points, coupons) and must never become an item. Bare integers without
+     cents are IDs/dates/phone numbers, never prices. */
+const SUMMARY_WORDS = ["subtotal","zwischensumme","mwst","steuer","wechselgeld","rückgeld","amount due","balance","to pay","given","gegeben","trinkgeld","bedienung","skonto","netto","brutto","kreditkarte","girocard","zahlung","bezahlt","kundenbeleg","beleg-nr","transaktionsnummer","seriennr","signatur","ust-id","autorisierung","vu-nummer","kartennr","emv-daten","servicenummer","gespart","punkte","coupon","betrag"];
+const TOTAL_WORDS = ["zu zahlen","gesamtbetrag","endbetrag","rechnungsbetrag","grand total","amount due"];
+const DISCOUNT_WORDS = ["preisvorteil","rabatt","discount","ersparnis","coupon-rabatt","lidl plus","aktion"];
+function hasWord(lower, words){
+  return words.some(w => w.length <= 4
+    ? new RegExp("(^|[^a-zäöüß])" + w + "([^a-zäöüß]|$)").test(lower)
+    : lower.includes(w));
+}
 function isSummaryLine(lower){
-  return SUMMARY_WORDS.some(w => lower.includes(w));
+  return hasWord(lower, SUMMARY_WORDS) || hasWord(lower, ["tax","vat","ust","cash","card","karte","bar","tip","service"]);
+}
+function cleanItemName(name){
+  name = name.replace(/[€$£]/g,"").replace(/\s+/g," ").trim();
+  // "Fusilli 0,69 x 2" -> "Fusilli"; "Fusilli 2 x 0,69" -> "Fusilli"
+  name = name.replace(/\s+\d+[.,]\d{2}\s*[x×]\s*\d+\s*$/i,"");
+  name = name.replace(/\s+\d+\s*[x×]\s*\d+[.,]\d{2}\s*$/i,"");
+  // "Pfand 0,25 M" -> "Pfand" (deposit amount + marker inside the name)
+  name = name.replace(/\s+\d+[.,]\d{2}\s*[A-Za-z]\s*$/,"");
+  // Trailing unit price left over: "Something 0,69" -> "Something"
+  name = name.replace(/\s+\d+[.,]\d{2}\s*$/,"");
+  // Leading quantity: "2x Pizza" -> "Pizza"
+  name = name.replace(/^\d+\s*[x×]\s*/i,"");
+  return name.replace(/[*•·\-–—\s]+$/,"").trim();
 }
 function parseReceiptText(text){
   const items = [], summary = [];
-  const priceRe = /^(.*?)[\s]*[€$£]?\s*(\d{1,3}(?:[.,]\d{3})*[.,]\d{2}|\d+[.,]\d{2}|\d+)\s*[€$£]?\s*$/;
+  let discounts = 0, discountTotal = 0, pastTotal = false;
+  // Price must have cents (1,79 / 12.99 / 1.234,56). Optional minus sign,
+  // currency before/after, and a trailing VAT class letter ("A"/"B") or "*".
+  const priceRe = /^(.*?)\s*(-|–|—)?\s*[€$£]?\s*(\d{1,3}(?:[.,]\d{3})*[.,]\d{2}|\d+[.,]\d{2})\s*(?:[€$£]|EUR)?\s*[A-Za-z*]?\s*$/i;
   text.split(/\r?\n/).forEach(raw=>{
     const line = raw.trim();
-    if(!line) return;
+    if(!line || /^[-=_\s]{3,}$/.test(line)) return;
     const lower = line.toLowerCase();
     const m = line.match(priceRe);
     if(!m) return;
-    let name = m[1].replace(/[€$£]/g,"").replace(/[*•·\-–—\s]+$/,"").trim();
-    const price = parsePriceInput(m[2]);
-    if(!isFinite(price) || price <= 0) return;
+    let name = cleanItemName(m[1]);
+    const price = parsePriceInput(m[3]);
+    if(!isFinite(price) || price <= 0 || price > 10000) return;
+    const isDiscount = !!m[2] || hasWord(lower, DISCOUNT_WORDS);
+    const isTotal = hasWord(lower, TOTAL_WORDS) ||
+      (/(^|[^a-zäöüß])(total|summe)([^a-zäöüß]|$)/.test(lower) &&
+       !lower.includes("subtotal") && !lower.includes("zwischensumme"));
+    if(pastTotal){
+      // Footer after the total: keep payment/total lines for reference only.
+      if(isTotal || isSummaryLine(lower)) summary.push({name: name || line, price});
+      return;
+    }
+    if(isTotal){
+      summary.push({name: name || line, price});
+      pastTotal = true;
+      return;
+    }
+    if(isDiscount){
+      // Fold the discount into the item above it, so whoever that item is
+      // assigned to also gets the saving. Without a previous item, keep it
+      // as a negative line.
+      discounts++; discountTotal += price;
+      if(items.length){
+        const prev = items[items.length-1];
+        prev.price = Math.round((prev.price - price)*100)/100;
+      } else {
+        items.push({id:uid(), name: name || "Discount", price: -Math.round(price*100)/100, assign:"equal"});
+      }
+      return;
+    }
     if(isSummaryLine(lower)){ summary.push({name: name || line, price}); return; }
-    if(name.length < 2) return;
-    // Drop leading quantity like "2x " or "2 x" but keep the name
-    name = name.replace(/^\d+\s*[x×]\s*/i,"").trim();
-    if(name.length < 2) return;
+    if(name.length < 2 || !/[a-zäöüß]/i.test(name)) return;
+    if(/\d{6,}/.test(name)) return; // ID / card / phone numbers, not items
     items.push({id:uid(), name, price: Math.round(price*100)/100, assign:"equal"});
   });
-  return {items, summary};
+  return {items, summary, discounts, discountTotal: Math.round(discountTotal*100)/100};
 }
 function showSummaryLines(summary){
   const box = $("summaryLines");
@@ -550,14 +609,16 @@ $("scanBtn").addEventListener("click", async ()=>{
       text = await ocrImage(currentFile);
     }
     setProgress(100);
-    const {items, summary} = parseReceiptText(text);
+    const {items, summary, discounts, discountTotal} = parseReceiptText(text);
     showSummaryLines(summary);
     if(!items.length){
       setStatus("No priced items were found in this receipt. The text may be too faint or unusual — try a clearer photo, or add items manually below.", true);
     } else {
       state.items.push(...items);
       save(); renderItems(); renderTotals();
-      setStatus(`Found ${items.length} item${items.length===1?"":"s"}. Check the names and prices below — OCR can misread, so correct anything wrong before splitting.`);
+      setStatus(`Found ${items.length} item${items.length===1?"":"s"}` +
+        (discounts ? `, with ${discounts} discount${discounts===1?"":"s"} (${fmt(discountTotal)}) already subtracted from the item above each one` : "") +
+        `. Check the names and prices below — OCR can misread, so correct anything wrong before splitting.`);
     }
   }catch(err){
     console.error(err);
@@ -570,7 +631,7 @@ $("scanBtn").addEventListener("click", async ()=>{
 async function ocrImage(file){
   if(typeof Tesseract === "undefined") throw new Error("OCR library (Tesseract.js) failed to load — check your internet connection and reload.");
   setStatus("Reading the receipt image… this can take a few seconds.");
-  const worker = await Tesseract.createWorker("eng", 1, {
+  const worker = await Tesseract.createWorker(["deu","eng"], 1, {
     logger: m=>{
       if(m.status === "recognizing text" && typeof m.progress === "number"){
         setProgress(5 + m.progress*90);
