@@ -554,7 +554,8 @@ function parseReceiptText(text){
   const priceRe = /^(.*?)\s*(-|–|—)?\s*[€$£]?\s*(\d{1,3}(?:[.,]\d{3})*[.,]\d{2}|\d+[.,]\d{2})\s*(?:[€$£]|EUR)?(?:\s*[A-Za-z*]|\s+[0-9]){0,2}\s*$/i;
   text.split(/\r?\n/).forEach(raw=>{
     // Rossmann/anybill PDFs use U+FE0F as the space between words.
-    const line = raw.replace(/[\u200B-\u200D\uFEFF\uFE0F\u00AD\u00A0]/g," ").trim();
+    const line = raw.replace(/[\u200B-\u200D\uFEFF\uFE0F\u00AD\u00A0]/g," ")
+      .replace(/(\d[.,])\s+(?=\d{2}(?:\s|$))/g,"$1").trim(); // OCR: "-0, 50" -> "-0,50"
     if(!line || /^[-=_\s]{3,}$/.test(line)) return;
     // Detail lines under an item: quantity or weight, never items themselves.
     if(/^\d+\s*(stk\.?|stück|stueck)?\s*[x×]\s*[\d.,]+\s*$/i.test(line)) return;
